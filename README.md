@@ -4,12 +4,6 @@ In-process Rust wrapper for the Majorsilence Reporting `rdlnative` shared librar
 
 The reporting engine runs inside your process via FFI — no subprocess is spawned and no .NET runtime needs to be installed on the host.
 
-| Platform | Library filename |
-|---|---|
-| Linux | `librdlnative.so` |
-| macOS | `librdlnative.dylib` |
-| Windows | `rdlnative.dll` |
-
 **Rust 2021 edition** (Rust 1.65 or later recommended).
 
 ---
@@ -41,21 +35,15 @@ majorsilence-reporting = { path = "/path/to/reporting-rust" }
 # majorsilence-reporting = "27.0.0-alpha.16"
 ```
 
-### Get the native library
+### The native library
 
-Download the appropriate release package from the [Reporting releases](https://github.com/majorsilence/Reporting/releases):
+The `rdlnative` library is downloaded when the crate is built, from the matching [Reporting release](https://github.com/majorsilence/Reporting/releases), and checked against a checksum in the crate. `RdlLibrary::load_bundled` finds it. There are libraries for Linux (x64 and arm64, glibc), macOS (Intel and Apple silicon) and Windows (x64 and arm64).
 
-- `majorsilence-reporting-rdlnative-linux.zip` → `linux-x64/` or `linux-arm64/`
-- `majorsilence-reporting-rdlnative-osx.zip` → `osx-x64/` or `osx-arm64/`
-- `majorsilence-reporting-rdlnative-windows.zip` → `win-x64/` or `win-arm64/`
+To build without the download, set `RDLNATIVE_LIB` to your own copy, or turn the feature off with `default-features = false` and use `RdlLibrary::load` with a path.
 
-Extract the zip — the directory contains the shared library and all its sibling runtime libraries.
+**Shipping your program:** the downloaded library stays in Cargo's target directory. Copy the directory `RdlLibrary::bundled_dir()` returns next to your executable, as `native`; `load_bundled` looks there first.
 
-On Linux, you may need to make the library directory visible to the dynamic linker:
-
-```bash
-export LD_LIBRARY_PATH=/path/to/rdlnative-dir:$LD_LIBRARY_PATH
-```
+On Linux the library needs glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9) and ICU and fontconfig: `apt-get install libicu-dev libfontconfig1`. Without ICU the process is terminated on first use; if you cannot install it, set `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` in the environment before starting it.
 
 ---
 
@@ -66,7 +54,7 @@ use majorsilence_reporting::RdlLibrary;
 
 // Load once per process. On Linux/macOS, sibling .so/.dylib files are
 // pre-loaded with RTLD_GLOBAL so .NET's P/Invoke resolver can find them.
-let lib = RdlLibrary::load("/path/to/librdlnative.so")?;
+let lib = RdlLibrary::load_bundled()?;
 
 let mut rpt = lib.report("/path/to/report.rdl");
 rpt.set_connection_string("Data Source=/path/to/northwindEF.db");
@@ -87,7 +75,7 @@ Supply rows directly, bypassing any database query:
 use std::collections::HashMap;
 use majorsilence_reporting::RdlLibrary;
 
-let lib = RdlLibrary::load("/path/to/librdlnative.so")?;
+let lib = RdlLibrary::load_bundled()?;
 let mut rpt = lib.report("/path/to/SalesReport.rdl");
 
 rpt.add_data("Data", vec![
@@ -111,7 +99,7 @@ let bytes = rpt.export_to_memory("pdf")?;
 `RdlLibrary` is cheap to clone (`Arc`-backed) and can be shared across threads:
 
 ```rust
-let lib = RdlLibrary::load("/path/to/librdlnative.so")?;
+let lib = RdlLibrary::load_bundled()?;
 let lib2 = lib.clone();
 
 std::thread::spawn(move || {
@@ -150,12 +138,12 @@ dotnet publish RdlNative -c Release-DrawingCompat -r linux-x64 -f net10.0 \
     -o /tmp/rdlnative-pub
 
 # Run tests
-RDLNATIVE_LIB=/tmp/rdlnative-pub/librdlnative.so \
+RDLNATIVE_LIB=/tmp/rdlnative-pub/rdlnative.so \
 REPORTING_REPO_ROOT=/path/to/Reporting \
     cargo test
 ```
 
-On macOS replace `linux-x64` with `osx-arm64` (or `osx-x64`) and `librdlnative.so` with `librdlnative.dylib`.
+On macOS replace `linux-x64` with `osx-arm64` (or `osx-x64`) and `rdlnative.so` with `rdlnative.dylib`.
 
 Tests are skipped gracefully when `RDLNATIVE_LIB` or `REPORTING_REPO_ROOT` are not set.
 
@@ -164,7 +152,7 @@ Tests are skipped gracefully when `RDLNATIVE_LIB` or `REPORTING_REPO_ROOT` are n
 ## Running the examples
 
 ```bash
-RDLNATIVE_LIB=/tmp/rdlnative-pub/librdlnative.so \
+RDLNATIVE_LIB=/tmp/rdlnative-pub/rdlnative.so \
 REPORTING_REPO_ROOT=/path/to/Reporting \
     cargo run --example test1
 
