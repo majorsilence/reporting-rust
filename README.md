@@ -52,8 +52,7 @@ On Linux the library needs glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9)
 ```rust
 use majorsilence_reporting::RdlLibrary;
 
-// Load once per process. On Linux/macOS, sibling .so/.dylib files are
-// pre-loaded with RTLD_GLOBAL so .NET's P/Invoke resolver can find them.
+// Load once per process.
 let lib = RdlLibrary::load_bundled()?;
 
 let mut rpt = lib.report("/path/to/report.rdl");

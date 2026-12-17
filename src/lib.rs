@@ -132,9 +132,7 @@ pub struct RdlLibrary(Arc<Symbols>);
 impl RdlLibrary {
     /// Load the rdlnative shared library from `path` and initialize the engine.
     ///
-    /// On Linux and macOS, all sibling shared libraries in the same directory
-    /// are pre-loaded with `RTLD_GLOBAL` so that .NET's P/Invoke resolver can
-    /// locate them at render time.
+    /// Keep the library in the same directory as its sibling libraries.
     ///
     /// Call this once at process startup.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -144,9 +142,6 @@ impl RdlLibrary {
 
         // Tell rdl_init's DllImportResolver where sibling native libs live.
         std::env::set_var("RDLNATIVE_LIB_DIR", dir);
-
-        #[cfg(unix)]
-        Self::preload_siblings(dir);
 
         let syms = unsafe { Symbols::load(&path)? };
 
@@ -207,36 +202,6 @@ impl RdlLibrary {
             connection_string: None,
             parameters:        HashMap::new(),
             datasets:          HashMap::new(),
-        }
-    }
-
-    #[cfg(unix)]
-    fn preload_siblings(dir: &Path) {
-        use std::ffi::OsStr;
-        #[cfg(target_os = "macos")]
-        let ext: &OsStr = OsStr::new("dylib");
-        #[cfg(not(target_os = "macos"))]
-        let ext: &OsStr = OsStr::new("so");
-
-        let entries = match std::fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(_) => return,
-        };
-        let mut paths: Vec<_> = entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension() == Some(ext))
-            .collect();
-        paths.sort();
-        for p in paths {
-            // Never closed: dropping the handle would unload the library again.
-            if let Ok(lib) = unsafe {
-                libloading::os::unix::Library::open(
-                    Some(&p),
-                    libloading::os::unix::RTLD_LAZY | libloading::os::unix::RTLD_GLOBAL,
-                )
-            } {
-                std::mem::forget(lib);
-            }
         }
     }
 }
