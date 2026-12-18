@@ -8,7 +8,7 @@
 //! ```no_run
 //! use majorsilence_reporting::RdlLibrary;
 //!
-//! let lib = RdlLibrary::load("/path/to/librdlnative.so").unwrap();
+//! let lib = RdlLibrary::load_bundled().unwrap();
 //!
 //! let mut rpt = lib.report("/path/to/report.rdl");
 //! rpt.set_connection_string("Data Source=/path/to/db.sqlite");
@@ -132,9 +132,7 @@ pub struct RdlLibrary(Arc<Symbols>);
 impl RdlLibrary {
     /// Load the rdlnative shared library from `path` and initialize the engine.
     ///
-    /// On Linux and macOS, all sibling shared libraries in the same directory
-    /// are pre-loaded with `RTLD_GLOBAL` so that .NET's P/Invoke resolver can
-    /// locate them at render time.
+    /// Keep the library in the same directory as its sibling libraries.
     ///
     /// Call this once at process startup.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -144,9 +142,6 @@ impl RdlLibrary {
 
         // Tell rdl_init's DllImportResolver where sibling native libs live.
         std::env::set_var("RDLNATIVE_LIB_DIR", dir);
-
-        #[cfg(unix)]
-        Self::preload_siblings(dir);
 
         let syms = unsafe { Symbols::load(&path)? };
 
@@ -159,6 +154,46 @@ impl RdlLibrary {
         Ok(Self(Arc::new(syms)))
     }
 
+    /// Load the rdlnative library without naming its path. Looks for, in this order:
+    ///
+    /// 1. the file named by the `RDLNATIVE_LIB` environment variable;
+    /// 2. a `native` directory next to the running executable;
+    /// 3. the copy the `bundled` feature downloaded when this crate was built.
+    ///
+    /// The last is in Cargo's target directory, which other machines do not have: to ship your program, copy
+    /// [`RdlLibrary::bundled_dir`] next to the executable as `native`.
+    pub fn load_bundled() -> Result<Self, Error> {
+        if let Some(path) = std::env::var_os("RDLNATIVE_LIB").filter(|p| !p.is_empty()) {
+            return Self::load(PathBuf::from(path));
+        }
+        let name = if cfg!(windows) {
+            "rdlnative.dll"
+        } else if cfg!(target_os = "macos") {
+            "rdlnative.dylib"
+        } else {
+            "rdlnative.so"
+        };
+        let beside_exe = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("native")));
+        beside_exe
+            .into_iter()
+            .chain(Self::bundled_dir().map(Path::to_owned))
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+            .map(Self::load)
+            .unwrap_or_else(|| {
+                Err(Error(
+                    "no rdlnative library found: set RDLNATIVE_LIB, put it in a `native` directory next to the executable, \
+                     or build with the `bundled` feature"
+                        .into(),
+                ))
+            })
+    }
+
+    /// Directory with the library that the `bundled` feature downloaded at build time, if it did.
+    pub fn bundled_dir() -> Option<&'static Path> {
+        option_env!("BUNDLED_NATIVE_DIR").map(Path::new)
+    }
+
     /// Create a [`Report`] configuration for the given `.rdl` file path.
     pub fn report(&self, rdl_path: impl AsRef<Path>) -> Report {
         Report {
@@ -167,33 +202,6 @@ impl RdlLibrary {
             connection_string: None,
             parameters:        HashMap::new(),
             datasets:          HashMap::new(),
-        }
-    }
-
-    #[cfg(unix)]
-    fn preload_siblings(dir: &Path) {
-        use std::ffi::OsStr;
-        #[cfg(target_os = "macos")]
-        let ext: &OsStr = OsStr::new("dylib");
-        #[cfg(not(target_os = "macos"))]
-        let ext: &OsStr = OsStr::new("so");
-
-        let entries = match std::fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(_) => return,
-        };
-        let mut paths: Vec<_> = entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension() == Some(ext))
-            .collect();
-        paths.sort();
-        for p in paths {
-            unsafe {
-                let _ = libloading::os::unix::Library::open(
-                    Some(&p),
-                    libloading::os::unix::RTLD_LAZY | libloading::os::unix::RTLD_GLOBAL,
-                );
-            }
         }
     }
 }

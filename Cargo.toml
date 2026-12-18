@@ -5,6 +5,18 @@ edition = "2021"
 description = "Rust wrapper for the Majorsilence Reporting rdlnative shared library"
 license = "MIT OR Apache-2.0 OR BSD-2-Clause"
 repository = "https://github.com/majorsilence/reporting-rust"
+readme = "README.md"
+exclude = ["/.github"]
+
+[features]
+default = ["bundled"]
+# Download the rdlnative library for the target at build time.
+bundled = ["dep:sha2", "dep:ureq", "dep:zip"]
 
 [dependencies]
 libloading = "0.8"
+
+[build-dependencies]
+sha2 = { version = "0.10", optional = true }
+ureq = { version = "2", optional = true }
+zip = { version = "2", optional = true, default-features = false, features = ["deflate"] }
